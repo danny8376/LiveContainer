@@ -280,46 +280,23 @@ public class LCAppModel: NSObject, ObservableObject {
             }
         }
         
-        // find a free lc to run non-multitasking shared app. If none, ask user if they want to terminate all multitasking apps
-        if MultitaskManager.isMultitasking() && !multitask {
-            if self.uiIsShared {
-                var freeScheme: String? = nil
-                LCUtils.forEachInstalledLC(isFree: true) { scheme, shouldBreak in
-                    freeScheme = scheme
-                    shouldBreak = true
+        if !multitask {
+            // find a free lc to run non-multitasking shared app. If none, ask user if they want to terminate all multitasking apps
+            if MultitaskManager.isMultitasking() {
+                if self.uiIsShared {
+                    if try await self.launchSharedInFreeLC(allowSelf: false, urlStr: urlStr) {
+                        return
+                    }
                 }
-                if let freeScheme {
-                    LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
-                    LCUtils.appGroupUserDefault.set(self.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
-                    LCUtils.appGroupUserDefault.set(uiSelectedContainer?.folderName, forKey: "LCLaunchExtensionContainerName")
-                    if let urlStr {
-                        LCUtils.appGroupUserDefault.set(urlStr, forKey: "LCLaunchExtensionLaunchURL")
-                    }
-                    LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
-                    var launchURLComp = URLComponents()
-                    launchURLComp.scheme = freeScheme
-                    launchURLComp.host = "livecontainer-launch"
-                    var queryItems: [URLQueryItem] = []
-                    if let bundlePath = self.appInfo.relativeBundlePath {
-                        queryItems.append(URLQueryItem(name: "bundle-name", value: bundlePath))
-                    }
-                    if let folderName = uiSelectedContainer?.folderName {
-                        queryItems.append(URLQueryItem(name: "container-folder-name", value: folderName))
-                    }
-                    
-                    launchURLComp.queryItems = queryItems
-                    
-                    if let url = launchURLComp.url {
-                        await UIApplication.shared.open(url)
-                    } else {
-                        throw "Unable to build URL from launchURLComp???"
-                    }
+
+                guard let ans = await delegate?.showRunWhenMultitaskAlert(), ans else {
                     return
                 }
-            }
-            
-            guard let ans = await delegate?.showRunWhenMultitaskAlert(), ans else {
-                return
+            // follow launch order for non-multitasking shared app when launching from livecontainer1
+            } else if self.uiIsShared && UserDefaults.lcAppUrlScheme() == "livecontainer" {
+                if try await self.launchSharedInFreeLC(allowSelf: true, urlStr: urlStr) {
+                    return
+                }
             }
         }
         
@@ -397,6 +374,45 @@ public class LCAppModel: NSObject, ObservableObject {
         await MainActor.run {
             isAppRunning = false
         }
+    }
+
+    private func launchSharedInFreeLC(allowSelf : Bool , urlStr : String? = nil) async throws -> Bool {
+        var freeScheme: String? = nil
+        LCUtils.forEachInstalledLC(isFree: true, allowSelf: allowSelf) { scheme, shouldBreak in
+            freeScheme = scheme
+            shouldBreak = true
+        }
+
+        guard let freeScheme else { return false }
+        if freeScheme == UserDefaults.lcAppUrlScheme() { return false }
+
+        LCUtils.appGroupUserDefault.set(freeScheme, forKey: "LCLaunchExtensionScheme")
+        LCUtils.appGroupUserDefault.set(self.appInfo.relativeBundlePath, forKey: "LCLaunchExtensionBundleID")
+        LCUtils.appGroupUserDefault.set(uiSelectedContainer?.folderName, forKey: "LCLaunchExtensionContainerName")
+        if let urlStr {
+            LCUtils.appGroupUserDefault.set(urlStr, forKey: "LCLaunchExtensionLaunchURL")
+        }
+        LCUtils.appGroupUserDefault.set(Date.now, forKey: "LCLaunchExtensionLaunchDate")
+        var launchURLComp = URLComponents()
+        launchURLComp.scheme = freeScheme
+        launchURLComp.host = "livecontainer-launch"
+        var queryItems: [URLQueryItem] = []
+        if let bundlePath = self.appInfo.relativeBundlePath {
+            queryItems.append(URLQueryItem(name: "bundle-name", value: bundlePath))
+        }
+        if let folderName = uiSelectedContainer?.folderName {
+            queryItems.append(URLQueryItem(name: "container-folder-name", value: folderName))
+        }
+
+        launchURLComp.queryItems = queryItems
+
+        if let url = launchURLComp.url {
+            await UIApplication.shared.open(url)
+        } else {
+            throw "Unable to build URL from launchURLComp???"
+        }
+
+        return true
     }
     
     func forceResign() async throws {

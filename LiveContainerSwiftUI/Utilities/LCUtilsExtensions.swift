@@ -183,9 +183,9 @@ extension LCUtils {
         }
     }
     
-    public static func forEachInstalledLC(isFree: Bool, block: (String, inout Bool) -> Void) {
+    public static func forEachInstalledLC(isFree: Bool, allowSelf: Bool = false, block: (String, inout Bool) -> Void) {
         for scheme in LCSharedUtils.lcUrlSchemes() {
-            if scheme == UserDefaults.lcAppUrlScheme() {
+            if !allowSelf && scheme == UserDefaults.lcAppUrlScheme() {
                 continue
             }
             
